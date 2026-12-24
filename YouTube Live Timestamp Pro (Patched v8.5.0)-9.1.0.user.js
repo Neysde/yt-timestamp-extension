@@ -104,6 +104,7 @@
             'padding: 0',
             'border-radius: 6px',
             'width: 380px',
+            'box-sizing: border-box',
             'min-width: 300px',
             'min-height: 250px',
             'max-height: 90vh',
@@ -1068,12 +1069,19 @@
                 var dy = e.clientY - resizeStartY;
                 // Apply new dimensions with min constraints
                 var newWidth = Math.max(300, startWidth + dx);
-                var newHeight = Math.max(250, startHeight + dy);
+                // The minimum height is larger while Quick Texts is open, so read the live value
+                var minHeight = parseFloat(getComputedStyle(container).minHeight) || 250;
+                var newHeight = Math.max(minHeight, startHeight + dy);
                 // Clamp to viewport
                 var rect = container.getBoundingClientRect();
                 var maxWidth = window.innerWidth - rect.left - 5;
                 var maxHeight = window.innerHeight - rect.top - 5;
                 newWidth = Math.min(newWidth, maxWidth);
+                if (maxHeight < minHeight) {
+                    // Not enough room below: move the panel up so its bottom edge stays on screen
+                    container.style.top = Math.max(0, window.innerHeight - minHeight - 5) + 'px';
+                    maxHeight = minHeight;
+                }
                 newHeight = Math.min(newHeight, maxHeight);
                 container.style.width = newWidth + 'px';
                 container.style.height = newHeight + 'px';
