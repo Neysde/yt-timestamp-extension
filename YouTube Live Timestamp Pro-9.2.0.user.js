@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         YouTube Live Timestamp Pro (Patched v8.5.0)
+// @name         YouTube Live Timestamp Pro
 // @namespace    http://tampermonkey.net/
 // @version      9.2.0
 // @description  Reliable live timer & flexible MM:SS time editing. Professional timestamp manager for live streams with one-click copy.
@@ -389,7 +389,6 @@
         // --- State ---
         var videoElement = null;
         var timestamps = [];
-        var liveCheckInterval = null;
         var timerIntervalId = null;
         var currentVideoId = null;
 
@@ -498,51 +497,6 @@
             }
             console.warn(LOG_PREFIX, 'No video element found with any selector.');
             return null;
-        }
-
-        // Detect if the current video is a live stream using multiple methods
-        function isLiveStream() {
-            // Method 1: Try YouTube's player API via unsafeWindow (bypasses sandbox)
-            try {
-                var moviePlayer = document.getElementById('movie_player');
-                if (moviePlayer) {
-                    // Use unsafeWindow to access page-level methods that Tampermonkey sandbox blocks
-                    var uwPlayer = unsafeWindow.document.getElementById('movie_player');
-                    if (uwPlayer && typeof uwPlayer.getVideoData === 'function') {
-                        var vd = uwPlayer.getVideoData();
-                        if (vd && vd.isLive) return true;
-                    }
-                }
-            } catch (e) {
-                // unsafeWindow access failed — continue to fallback methods
-            }
-
-            // Method 2: Check video duration (live streams report Infinity)
-            var video = findVideoElement();
-            if (!video) return false;
-            if (video.duration === Infinity) return true;
-
-            // Method 3: Check for live badge in the player UI
-            if (document.querySelector('.ytp-live-badge:not([disabled])')) return true;
-            // Alternative live badge selectors
-            if (document.querySelector('.ytp-live')) return true;
-            if (document.querySelector('[class*="live-badge"]')) return true;
-
-            // Method 4: Check movie_player class list
-            var mp = document.getElementById('movie_player');
-            if (mp && mp.classList.contains('playing-mode') && mp.classList.contains('ytp-live')) return true;
-
-            // Method 5: Check seekable range (live streams have a seekable range near currentTime)
-            if (video.seekable && video.seekable.length > 0) {
-                var liveEdge = video.seekable.end(video.seekable.length - 1);
-                if (Math.abs(liveEdge - video.currentTime) < 30) return true;
-            }
-
-            // Method 6: Check page content for live indicators
-            var liveBadge = document.querySelector('.ytp-live-badge');
-            if (liveBadge && !liveBadge.hasAttribute('disabled')) return true;
-
-            return false;
         }
 
         // Format seconds to H:MM:SS or MM:SS string
@@ -889,7 +843,7 @@
         }
 
         // Timer that ALWAYS shows current video time.
-        // Does not depend on isLiveStream() — the timestamp tool is useful for any video.
+        // Runs for any video, not only live streams.
         function startTimer() {
             // Clear any existing timer
             if (timerIntervalId) {
