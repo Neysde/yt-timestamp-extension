@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Live Timestamp Pro (Patched v8.5.0)
 // @namespace    http://tampermonkey.net/
-// @version      9.1.0
+// @version      9.2.0
 // @description  Reliable live timer & flexible MM:SS time editing. Professional timestamp manager for live streams with one-click copy.
 // @match        https://www.youtube.com/watch*
 // @match        https://www.youtube.com/live/*
@@ -70,6 +70,19 @@
         globalMarker.id = 'timestampContainerGlobalMarker';
         globalMarker.style.display = 'none';
         document.body.appendChild(globalMarker);
+
+        // --- Quick Texts: ready-made chat messages ---
+        // The megaphone emoji + space is added automatically to every text.
+        // YouTube live chat allows at most 200 characters per message, prefix included.
+        var QUICK_TEXT_PREFIX = '\uD83D\uDCE3 '; // 📣 + space
+        var QUICK_TEXTS = [
+            'İlan paylaşmak veya soru sormak için formu doldurabilirsiniz: https://forms.gle/cMPQVqLyFYM4rENp9',
+            'İlanınız hemen incelensin sorunuz hemen cevaplansın isterseniz 2000TL ve üzeri superchatler ile ilanlarınızı gönderebilirsiniz. İlanınızı form ile veya \'123x45x67\' formatında burada paylaşabilrsinz',
+            'Bu yayınlarda ücretsiz ilan göndermek için E39 M5 veya F-Type seviyesinden üye olabilirsiniz. Aynı zamanda katıl özel tüm içeriklere de erişebileceksiniz.',
+            'Kanala katılmak ve üyelere özel videoları izlemek için: https://www.youtube.com/andmcetin/join',
+            'E39 M5 ve F-Type kanal üyeleri, kanalın GÖNDERİLER kısmında paylaşılan form aracılığıyla ücretsiz ilan gönderebilir/soru sorabilirler. Katılmak için: https://www.youtube.com/andmcetin/join',
+            'Selamlar, son değişiklik ile superchatlere 2000 TL limit geldi. Desteğinizi 2000 TL\'ye tamamlarsanız öncelikli listeye alabilirim.'
+        ].map(function(text) { return QUICK_TEXT_PREFIX + text; });
 
         // =====================================================
         // ALL STYLES ARE APPLIED INLINE VIA JAVASCRIPT.
@@ -226,6 +239,78 @@
             'text-align: center'
         ].join('; ') + ';';
 
+        // Quick Texts section (collapsible list of ready-made messages)
+        var quickSection = document.createElement('div');
+        quickSection.id = 'quickTextsSection';
+        quickSection.style.cssText = 'display: flex; flex-direction: column; flex: 0 1 auto; min-height: 28px;';
+
+        var quickToggle = document.createElement('button');
+        quickToggle.id = 'quickTextsToggle';
+        quickToggle.title = 'Show/hide ready-made messages';
+        quickToggle.style.cssText = [
+            'display: flex',
+            'align-items: center',
+            'justify-content: space-between',
+            'width: 100%',
+            'height: 28px',
+            'flex-shrink: 0',
+            'background: rgba(0,255,0,0.08)',
+            'color: #00ff00',
+            'border: 1px solid rgba(0,255,0,0.2)',
+            'padding: 0 8px',
+            'cursor: pointer',
+            'font-weight: bold',
+            'border-radius: 3px',
+            'transition: all 0.2s',
+            'font-family: Arial, sans-serif',
+            'font-size: 12px',
+            'box-sizing: border-box'
+        ].join('; ') + ';';
+        var quickToggleLabel = document.createElement('span');
+        quickToggleLabel.textContent = 'Quick Texts';
+        var quickToggleArrow = document.createElement('span');
+        quickToggleArrow.textContent = '\u25B8'; // ▸ (closed)
+        quickToggle.appendChild(quickToggleLabel);
+        quickToggle.appendChild(quickToggleArrow);
+
+        var quickList = document.createElement('ul');
+        quickList.id = 'quickTextsList';
+        quickList.style.cssText = [
+            'display: none',
+            'list-style: none',
+            'padding: 0 5px 0 0',
+            'margin: 4px 0 0 0',
+            'overflow-y: auto',
+            'max-height: 170px',
+            'min-height: 0',
+            'scrollbar-width: thin',
+            'scrollbar-color: #00ff00 rgba(0,0,0,0.2)'
+        ].join('; ') + ';';
+        QUICK_TEXTS.forEach(function(text, index) {
+            var li = document.createElement('li');
+            li.className = 'quickTextItem';
+            li.dataset.index = index;
+            li.title = text; // Full message on hover
+            li.textContent = text;
+            li.style.cssText = [
+                'margin: 4px 0',
+                'padding: 6px 8px',
+                'background: rgba(255,255,255,0.03)',
+                'color: #00ff00',
+                'border-radius: 3px',
+                'transition: background 0.2s',
+                'list-style: none',
+                'cursor: pointer',
+                'font-size: 13px',
+                'overflow: hidden',
+                'text-overflow: ellipsis',
+                'white-space: nowrap'
+            ].join('; ') + ';';
+            quickList.appendChild(li);
+        });
+        quickSection.appendChild(quickToggle);
+        quickSection.appendChild(quickList);
+
         // Timestamp list
         var timestampList = document.createElement('ul');
         timestampList.id = 'timestampList';
@@ -234,7 +319,7 @@
             'padding: 0 5px 0 0',
             'margin: 0',
             'overflow-y: auto',
-            'flex: 1',
+            'flex: 1 1000 auto',                              // Give up space before Quick Texts does
             'min-height: 60px',
             'scroll-behavior: smooth',
             'border-top: 1px solid rgba(0, 255, 0, 0.2)',
@@ -274,6 +359,7 @@
         controlsDiv.appendChild(copyAllButton);
         contentWrapper.appendChild(timerDisplay);
         contentWrapper.appendChild(controlsDiv);
+        contentWrapper.appendChild(quickSection);
         contentWrapper.appendChild(timestampList);
         container.appendChild(dragHandle);
         container.appendChild(contentWrapper);
@@ -626,6 +712,35 @@
             descriptionInput.focus();
         }
 
+        // Copy text to clipboard, with a textarea fallback. Calls onSuccess only if the copy worked.
+        function copyToClipboard(text, onSuccess) {
+            function fallbackCopy(err) {
+                console.error(LOG_PREFIX, 'Clipboard API failed, using fallback:', err);
+                var previousFocus = document.activeElement;
+                var ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.cssText = 'position:fixed;left:-9999px;';
+                document.body.appendChild(ta);
+                ta.select();
+                var copied = false;
+                try { copied = document.execCommand('copy'); } catch (e) {}
+                document.body.removeChild(ta);
+                // Give focus back so the next keys typed don't trigger YouTube shortcuts
+                if (previousFocus && previousFocus.focus) previousFocus.focus();
+                if (copied) onSuccess();
+                else alert('Failed to copy. See console for details.');
+            }
+            if (!navigator.clipboard) { fallbackCopy('not available'); return; }
+            navigator.clipboard.writeText(text).then(onSuccess, fallbackCopy);
+        }
+
+        // Show "Copied!" on an element for 2 seconds, then restore its text
+        function flashCopied(el, originalText) {
+            clearTimeout(el._copiedTimer);
+            el.textContent = 'Copied!';
+            el._copiedTimer = setTimeout(function() { el.textContent = originalText; }, 2000);
+        }
+
         // Copy all timestamps to clipboard
         function copyAllTimestamps() {
             console.log(LOG_PREFIX, 'copyAllTimestamps() clicked.');
@@ -636,28 +751,23 @@
             var formattedTimestamps = timestamps.map(function(ts) {
                 return ts.time + ' ' + ts.desc;
             }).join('\n');
-            navigator.clipboard.writeText(formattedTimestamps).then(function() {
-                var originalText = copyAllButton.textContent;
-                copyAllButton.textContent = 'Copied!';
-                setTimeout(function() { copyAllButton.textContent = originalText; }, 2000);
-            }).catch(function(err) {
-                console.error('Failed to copy timestamps: ', err);
-                // Fallback: use a textarea trick for clipboard
-                var ta = document.createElement('textarea');
-                ta.value = formattedTimestamps;
-                ta.style.cssText = 'position:fixed;left:-9999px;';
-                document.body.appendChild(ta);
-                ta.select();
-                try {
-                    document.execCommand('copy');
-                    var originalText = copyAllButton.textContent;
-                    copyAllButton.textContent = 'Copied!';
-                    setTimeout(function() { copyAllButton.textContent = originalText; }, 2000);
-                } catch (e2) {
-                    alert('Failed to copy timestamps. See console for details.');
+            copyToClipboard(formattedTimestamps, function() { flashCopied(copyAllButton, 'Copy All'); });
+        }
+
+        // Expand or collapse the Quick Texts list
+        function toggleQuickTexts() {
+            var open = quickList.style.display === 'none';
+            quickList.style.display = open ? 'block' : 'none';
+            quickToggleArrow.textContent = open ? '\u25BE' : '\u25B8'; // ▾ / ▸
+            // Keep room for both lists while open, even if the panel was resized small
+            container.style.minHeight = open ? 'min(350px, 90vh)' : '250px';
+            // Move the panel up if opening pushed its bottom off-screen
+            if (open) {
+                var rect = container.getBoundingClientRect();
+                if (rect.bottom > window.innerHeight - 5) {
+                    container.style.top = Math.max(0, window.innerHeight - rect.height - 5) + 'px';
                 }
-                document.body.removeChild(ta);
-            });
+            }
         }
 
         // Enable inline editing of a timestamp's time value
@@ -689,7 +799,9 @@
             };
             input.addEventListener('keypress', function(e) { if (e.key === 'Enter') { e.preventDefault(); saveEdit(); } });
             input.addEventListener('blur', function() { setTimeout(saveEdit, 150); });
+            input.addEventListener('keyup', function(e) { e.stopPropagation(); });
             input.addEventListener('keydown', function(e) {
+                e.stopPropagation(); // Keep YouTube shortcuts from firing while editing
                 if (e.key === 'Escape') {
                     spanElement.textContent = originalTime;
                     spanElement.classList.remove('editing');
@@ -732,7 +844,9 @@
             };
             input.addEventListener('keypress', function(e) { if (e.key === 'Enter') { e.preventDefault(); saveEdit(); } });
             input.addEventListener('blur', function() { setTimeout(saveEdit, 150); });
+            input.addEventListener('keyup', function(e) { e.stopPropagation(); });
             input.addEventListener('keydown', function(e) {
+                e.stopPropagation(); // Keep YouTube shortcuts from firing while editing
                 if (e.key === 'Escape') {
                     spanEl.textContent = originalText;
                     spanEl.classList.remove('editing');
@@ -825,6 +939,20 @@
                 e.stopPropagation();
                 copyAllTimestamps();
             });
+            // Expand/collapse Quick Texts
+            quickToggle.addEventListener('click', function(e) {
+                e.preventDefault();
+                e.stopPropagation();
+                toggleQuickTexts();
+            });
+            // Copy a quick text on click
+            quickList.addEventListener('click', function(e) {
+                e.stopPropagation();
+                var item = e.target.closest('.quickTextItem');
+                if (!item) return;
+                var text = QUICK_TEXTS[parseInt(item.dataset.index, 10)];
+                copyToClipboard(text, function() { flashCopied(item, text); });
+            });
             // Add timestamp on Enter key in description input
             descriptionInput.addEventListener('keypress', function(e) {
                 if (e.key === 'Enter') {
@@ -856,6 +984,12 @@
             saveButton.addEventListener('mouseleave', function() { saveButton.style.background = '#00ff00'; saveButton.style.boxShadow = 'none'; });
             copyAllButton.addEventListener('mouseenter', function() { copyAllButton.style.background = '#0088cc'; copyAllButton.style.boxShadow = '0 0 5px #00aaff'; });
             copyAllButton.addEventListener('mouseleave', function() { copyAllButton.style.background = '#00aaff'; copyAllButton.style.boxShadow = 'none'; });
+            quickToggle.addEventListener('mouseenter', function() { quickToggle.style.background = 'rgba(0,255,0,0.18)'; });
+            quickToggle.addEventListener('mouseleave', function() { quickToggle.style.background = 'rgba(0,255,0,0.08)'; });
+            Array.prototype.forEach.call(quickList.children, function(item) {
+                item.addEventListener('mouseenter', function() { item.style.background = 'rgba(0,255,0,0.15)'; });
+                item.addEventListener('mouseleave', function() { item.style.background = 'rgba(255,255,255,0.03)'; });
+            });
         }
 
         // --- Drag-to-move functionality ---
